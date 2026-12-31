@@ -5,10 +5,25 @@ Zuat observes and reconciles coding-agent assets through `zuat.pub`. Global
 skills and hooks have recoverable content snapshots; plugins are tracked by
 reference, never by copying their sources into the journal.
 
-Install `zuat` for Python, or `zuat[cli]` for the optional Click interface.
-Python 3.12+ and Git are required. There is no agent-router dependency.
-Both installations include ZUUU for plugin path checks, registry locking
-and private document writes.
+Use Python 3.12 or later and Git. For development, keep compatible
+`zuat` and `zptf` checkouts side by side. From the ZuAT root run
+`uv sync` for Python or `uv sync --extra cli` for the Click CLI.
+The workspace uses the sibling ZPTF checkout in editable mode.
+
+For a separate installation, build both private wheels from matching
+revisions. From the ZuAT root with an active virtual environment and
+an empty wheel directory, run
+
+```bash
+uv build --wheel ../zptf --out-dir dist
+uv build --wheel --out-dir dist
+uv pip install dist/zptf-*.whl dist/zuat-*.whl
+uv pip check
+```
+
+For the CLI, replace the install line with
+`uv pip install dist/zptf-*.whl "$(ls dist/zuat-*.whl)[cli]"`.
+The base install includes GitJournal and ZUUU. It leaves Click optional.
 
 ```python
 from zuat.pub import AssetSelector, PluginRef, Zuat
