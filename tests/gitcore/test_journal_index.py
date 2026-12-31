@@ -143,7 +143,8 @@ def test_index_catches_up_after_another_handle_appends(tmp_path: Path, monkeypat
         decoded = count_decodes(monkeypatch)
         assert registry.latest_policy("key-a") == "inherit"
         assert registry.has_operation(appended.operation_id)
-        assert decoded[0] == 1
+        # The other writer already published an up-to-date fold.
+        assert decoded[0] == 0
 
 
 def test_index_folds_only_documents_it_does_not_cover(tmp_path: Path, monkeypatch) -> None:
@@ -166,12 +167,12 @@ def test_index_folds_only_documents_it_does_not_cover(tmp_path: Path, monkeypatc
         lambda path: path.unlink(),
         lambda path: path.write_text("{not json", encoding="utf-8"),
         lambda path: path.write_text(
-            path.read_text(encoding="utf-8").replace('"version": 1', '"version": 99'),
+            path.read_text(encoding="utf-8").replace('"version": 2', '"version": 99'),
             encoding="utf-8",
         ),
         lambda path: path.write_text(
             path.read_text(encoding="utf-8")
-            .replace('"document": "0000', '"document": "x000')
+            .replace('"prefix": "', '"prefix": "wrong')
             .replace('"observation_identity": "two"', '"observation_identity": "tampered"'),
             encoding="utf-8",
         ),

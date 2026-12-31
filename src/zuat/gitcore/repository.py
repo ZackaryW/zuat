@@ -8,11 +8,13 @@ import os
 import shutil
 import threading
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from git import Actor, Git, Repo
-from git.exc import BadName, GitCommandError, GitCommandNotFound, InvalidGitRepositoryError
+from git import Git, Repo
+from git.exc import GitCommandNotFound
+from zptf import Registry
+from zptf.git_journal import CheckoutAdapter, GitJournal, JournalEntry
 from zuuu.u2 import atomic_write
 
 from zuat.gitcore.errors import (
@@ -21,7 +23,7 @@ from zuat.gitcore.errors import (
     RegistryError,
     RegistryLockedError,
 )
-from zuat.gitcore.journal_index import JournalIndex, apply_observation
+from zuat.gitcore.journal_index import apply_observation, evidence_map, fold_event
 from zuat.gitcore.models import (
     AssetEvidence,
     AssetRef,
@@ -35,7 +37,6 @@ from zuat.gitcore.models import (
 )
 
 AGENTS = ("codex", "claude", "kimi", "pi", "antigravity")
-_AUTHOR = Actor("Zuat", "zuat@local.invalid")
 _INITIAL_PROFILE = "default"
 
 
@@ -51,22 +52,65 @@ def resolve_app_root(root: str | Path | None = None) -> Path:
     return (base / "zuat" / "registry").resolve()
 
 
+class RegistryLayout(CheckoutAdapter):
+    """Keep ZuAT's existing checkout layout and event vocabulary."""
+
+    control = "zuat"
+    branch = "zuat-journal"
+    projections = ("profiles", "selected-profile", "catalog.json", *AGENTS)
+
+    def __init__(self, root: Path):
+        self.fresh = not root.exists() or (root.is_dir() and not any(root.iterdir()))
+
+    def validate(self, root: Path) -> None:
+        if self.fresh and not (root / "catalog.json").exists():
+            super().validate(root)
+            return
+        if not all((root / name).is_file() for name in ("catalog.json", "selected-profile")):
+            raise RegistryError("registry does not contain Zuat journal state")
+
+    def new_id(self) -> str:
+        return new_operation_id()
+
+    def encode(self, entry: JournalEntry) -> dict:
+        return dict(entry.metadata, operation_id=entry.id, sequence=entry.sequence,
+                    kind=entry.name, outcome=entry.outcome)
+
+    def decode(self, document: dict) -> JournalEntry:
+        data = dict(document)
+        key, sequence = data.pop("operation_id"), data.pop("sequence")
+        kind, outcome = data.pop("kind"), data.pop("outcome")
+        return JournalEntry(key, sequence, "event", kind, outcome, data, (), {})
+
+    def event(self, entry: JournalEntry) -> JournalEvent:
+        return GitRegistry._event_from_dict(self.encode(entry))
+
+    def fold(self, state: dict, entry: JournalEntry) -> None:
+        fold_event(state, self.event(entry))
+
+
 class GitRegistry:
     """Persist Zuat domain events while keeping every Git detail private."""
 
     def __init__(self, root: str | Path | None = None) -> None:
         self.root = resolve_app_root(root)
-        self._lock_path = self.root.parent / f".{self.root.name}.zuat.lock"
         self._mutex = threading.RLock()
-        self._depth = 0
-        # Operation documents are immutable once written, so decoded events
-        # stay valid until their file identity changes.
-        self._decoded: dict[str, tuple[tuple[int, int, int], JournalEvent]] = {}
-        self._index: JournalIndex | None = None
+        self._transaction = None
         self._check_git()
-        self.repo = self._open_or_initialize()
-        self._ensure_layout()
-        self._recover_interrupted_operation()
+        self._layout = RegistryLayout(self.root)
+        extensions = Registry(namespace="zuat")
+        extensions.set(GitJournal.checkout(self.root, adapter=self._layout))
+        self._journal = extensions.get(GitJournal)
+        try:
+            with self.operation():
+                self._ensure_layout()
+                self._recover_interrupted_operation()
+        except RegistryLockedError:
+            # A second handle may attach to a ready registry. Its first
+            # operation must still acquire the lock and validate the checkout.
+            if self._layout.fresh or self.recovery_marker.exists():
+                raise
+        self.repo = Repo(self.root)
 
     @staticmethod
     def _check_git() -> None:
@@ -77,47 +121,21 @@ class GitRegistry:
                 "Git is required for Zuat and was not found on PATH"
             ) from error
 
-    def _open_or_initialize(self) -> Repo:
-        self.root.mkdir(parents=True, exist_ok=True)
-        try:
-            repo = Repo(self.root)
-        except InvalidGitRepositoryError:
-            try:
-                repo = Repo.init(self.root, initial_branch="zuat-journal")
-            except (GitCommandError, GitCommandNotFound, OSError) as error:
-                raise RegistryError(f"failed to initialize registry: {error}") from error
-        if repo.bare:
-            raise RegistryError("Zuat registry requires private projected files")
-        return repo
-
     def _ensure_layout(self) -> None:
-        catalog_path = self.root / "catalog.json"
-        selected_path = self.root / "selected-profile"
-        if catalog_path.exists() and selected_path.exists():
+        if not self._layout.fresh or (self.root / "catalog.json").exists():
             self._read_catalog()
             self._selected_profile()
             return
-        try:
-            self.repo.head.commit
-        except (ValueError, BadName):
-            pass
-        else:
-            raise RegistryError(
-                "registry does not contain Zuat journal state; select a fresh root"
-            )
-        (self.root / "operations").mkdir(parents=True, exist_ok=True)
         for agent in AGENTS:
             self._initialize_agent_root(self.root / agent, agent)
         self._initialize_profile(_INITIAL_PROFILE)
-        self._atomic_json(catalog_path, {})
-        self._atomic_text(selected_path, f"{_INITIAL_PROFILE}\n")
-        self._commit("zuat:initialize")
+        self._atomic_json(self.root / "catalog.json", {})
+        self._atomic_text(self.root / "selected-profile", f"{_INITIAL_PROFILE}\n")
+        self._layout.fresh = False
 
     @property
     def control_root(self) -> Path:
-        root = Path(self.repo.git_dir).resolve() / "zuat"
-        root.mkdir(parents=True, exist_ok=True)
-        return root
+        return self.root / ".git" / self._layout.control
 
     @property
     def observation_root(self) -> Path:
@@ -128,16 +146,27 @@ class GitRegistry:
         return self.control_root / "pending-operation.json"
 
     @contextmanager
-    def operation(self) -> Iterator[None]:
-        """Serialize journal and native orchestration across processes."""
-        from zuat.gitcore.locking import registry_lock
+    def operation(self) -> Iterator:
+        """Nest domain operations inside the same checkout transaction."""
         with self._mutex:
-            with registry_lock(self._lock_path) if self._depth == 0 else nullcontext():
-                self._depth += 1
+            if self._transaction is not None:
+                yield self._transaction
+                return
+            with ExitStack() as stack:
                 try:
-                    yield
+                    tx = stack.enter_context(self._journal.transaction())
+                except BlockingIOError as error:
+                    raise RegistryLockedError("registry is locked") from error
+                except (ValueError, KeyError, TypeError, OSError) as error:
+                    raise RegistryError(
+                        "registry is invalid, modified or not contiguous. "
+                        "Check the selected root or use a fresh registry"
+                    ) from error
+                self._transaction = tx
+                try:
+                    yield tx
                 finally:
-                    self._depth -= 1
+                    self._transaction = None
 
     def projected_state(self) -> ProjectedState:
         selected = self._selected_profile()
@@ -157,7 +186,7 @@ class GitRegistry:
             selected_profile=selected,
             profiles=profiles,
             catalog=catalog,
-            latest_observation=self.journal_index().observation_identity,
+            latest_observation=self._state().get("observation_identity"),
         )
 
     def profiles(self) -> tuple[Profile, ...]:
@@ -496,32 +525,27 @@ class GitRegistry:
             metadata = clean_metadata(metadata or {})
             if diagnostics:
                 diagnostics = ("plugin operation failed; native details omitted",)
-        index = self.journal_index()
-        selected_id = operation_id or new_operation_id()
-        if selected_id in index.operations:
-            raise RegistryError(f"operation identifier already exists: {selected_id}")
-        event = JournalEvent(
-            operation_id=selected_id,
-            sequence=index.sequence + 1,
-            kind=OperationKind(kind),
-            outcome=OperationOutcome(outcome),
-            profile=profile,
-            forced=forced,
-            before=tuple(before),
-            after=tuple(after),
-            reverts=reverts,
-            completeness=completeness,
-            diagnostics=tuple(diagnostics),
-            metadata=dict(metadata or {}),
-        )
-        filename = f"{event.sequence:012d}-{event.operation_id}.json"
-        self._atomic_json(self.root / "operations" / filename, event.to_dict())
-        self._commit(f"zuat:{event.kind.value}:{event.operation_id}")
-        # A crash before this point leaves a stale index that the next read catches up.
-        with self._mutex:
-            index.fold(event, filename)
-            self._persist_index(index)
-        return event
+        fields = {
+            "profile": profile,
+            "forced": forced,
+            "before": [item.to_dict() for item in before],
+            "after": [item.to_dict() for item in after],
+            "reverts": reverts,
+            "completeness": completeness,
+            "diagnostics": list(diagnostics),
+            "metadata": dict(metadata or {}),
+        }
+        with self.operation() as tx:
+            try:
+                entry = tx.append(
+                    OperationKind(kind).value,
+                    metadata=fields,
+                    outcome=OperationOutcome(outcome).value,
+                    operation_id=operation_id,
+                )
+            except ValueError as error:
+                raise RegistryError("invalid or duplicate operation identifier or event") from error
+            return self._layout.event(entry)
 
     def record_observation(
         self,
@@ -553,13 +577,13 @@ class GitRegistry:
                 "utf-8"
             )
         ).hexdigest()
-        index = self.journal_index()
-        if index.observation_identity == identity:
+        state = self._state()
+        if state.get("observation_identity") == identity:
             return None
 
         # Diffing against the legacy full-snapshot rule makes folding this
         # delta equivalent to folding the full observation by construction.
-        prior = index.observation
+        prior = evidence_map(state)
         current = apply_observation(
             prior, ordered, agents=selected_agents, completeness=completeness, context=context
         )
@@ -591,7 +615,7 @@ class GitRegistry:
         )
 
     def latest_observation(self) -> tuple[AssetEvidence, ...]:
-        retained = self.journal_index().observation
+        retained = evidence_map(self._state())
         return tuple(retained[key] for key in sorted(retained))
 
     def begin_operation(
@@ -674,84 +698,31 @@ class GitRegistry:
         self.recovery_marker.unlink()
 
     def history(self) -> tuple[JournalEvent, ...]:
-        event_root = self.root / "operations"
-        if not event_root.exists():
-            return ()
-        with self._mutex:
-            paths = sorted(event_root.glob("*.json"))
-            events = tuple(self._decode(path) for path in paths)
-            names = {path.name for path in paths}
-            self._decoded = {
-                name: cached for name, cached in self._decoded.items() if name in names
-            }
-        expected = tuple(range(1, len(events) + 1))
-        if tuple(item.sequence for item in events) != expected:
-            raise RegistryError("journal event sequence is not contiguous")
-        return events
+        with self.operation() as tx:
+            return tuple(self._layout.event(entry) for entry in tx.history())
 
-    def _decode(self, path: Path) -> JournalEvent:
-        stat = path.stat()
-        signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-        cached = self._decoded.get(path.name)
-        if cached is None or cached[0] != signature:
-            cached = (signature, self._event_from_dict(self._read_json(path)))
-            self._decoded[path.name] = cached
-        return cached[1]
-
-    @property
-    def _index_path(self) -> Path:
-        return self.control_root / "journal-index.json"
-
-    def journal_index(self) -> JournalIndex:
-        """Validate the derived index by document names, catching up or rebuilding it."""
-        event_root = self.root / "operations"
-        names = sorted(path.name for path in event_root.glob("*.json")) if event_root.exists() else []
-        for position, name in enumerate(names, 1):
-            if not name[:12].isdigit() or int(name[:12]) != position:
-                raise RegistryError("journal event sequence is not contiguous")
-        with self._mutex:
-            index = self._index if self._index is not None else self._load_index()
-            current = index.sequence <= len(names) and (
-                index.document == names[index.sequence - 1]
-                if index.sequence
-                else index.document is None
-            )
-            if current and index.sequence == len(names):
-                self._index = index
-                return index
-            if not current:
-                index = JournalIndex()
-            for name in names[index.sequence:]:
-                event = self._decode(event_root / name)
-                if event.sequence != index.sequence + 1:
-                    raise RegistryError("journal event sequence is not contiguous")
-                index.fold(event, name)
-            self._persist_index(index)
-            return index
-
-    def _load_index(self) -> JournalIndex:
-        try:
-            return JournalIndex.from_dict(
-                self._read_json(self._index_path), self._evidence_from_dict
-            )
-        except (RegistryError, KeyError, TypeError, ValueError):
-            return JournalIndex()
-
-    def _persist_index(self, index: JournalIndex) -> None:
-        self._index = index
-        self._atomic_json(self._index_path, index.to_dict())
+    def _state(self) -> dict:
+        with self.operation() as tx:
+            return tx.state()
 
     def event(self, operation_id: str) -> JournalEvent:
-        document = self.journal_index().operations.get(operation_id)
-        if document is None:
-            raise RegistryError(f"unknown operation: {operation_id}")
-        return self._decode(self.root / "operations" / document)
+        with self.operation() as tx:
+            try:
+                entry = tx.get(operation_id)
+            except KeyError as error:
+                raise RegistryError(f"unknown operation: {operation_id}") from error
+            return self._layout.event(entry)
 
     def has_operation(self, operation_id: str) -> bool:
-        return operation_id in self.journal_index().operations
+        with self.operation() as tx:
+            try:
+                tx.get(operation_id)
+            except KeyError:
+                return False
+            return True
 
     def latest_policy(self, key: str) -> str | None:
-        return self.journal_index().policies.get(key)
+        return self._state().get("policies", {}).get(key)
 
     def ensure_asset_ref(
         self, *, agent: str, kind: str, scope: str, locator: str
@@ -1038,13 +1009,6 @@ class GitRegistry:
         if selected.get("normalized_path") != safe:
             selected["normalized_path"] = safe
             self._write_catalog(catalog)
-
-    def _commit(self, message: str) -> None:
-        try:
-            self.repo.git.add("-A", "--", ".")
-            self.repo.index.commit(message, author=_AUTHOR, committer=_AUTHOR)
-        except (GitCommandError, OSError) as error:
-            raise RegistryError(f"failed to advance private journal: {error}") from error
 
     @staticmethod
     def _read_json(path: Path) -> dict[str, object]:

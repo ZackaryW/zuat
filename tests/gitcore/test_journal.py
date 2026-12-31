@@ -42,8 +42,8 @@ def test_events_append_in_one_domain_order_without_exposing_git_identity(
         ]
         assert [event.sequence for event in registry.history()] == [1, 2]
         assert sum(1 for _ in registry.repo.iter_commits()) == initial_commit_count + 2
-        assert registry.repo.head.commit.author.name == "Zuat"
-        assert registry.repo.head.commit.author.email == "zuat@local.invalid"
+        assert registry.repo.head.commit.author.name == "ZPTF"
+        assert registry.repo.head.commit.author.email == "zptf@local.invalid"
         for event in registry.history():
             assert not (
                 {"revision", "commit", "branch", "tree", "index"}
