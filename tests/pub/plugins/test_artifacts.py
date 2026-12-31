@@ -73,6 +73,23 @@ def test_artifact_roots_and_revision_are_revalidated(setup, tmp_path):
     assert service.artifact_status(ref, "missing").reason == "unknown-extension"
 
 
+def test_artifact_root_must_still_be_a_directory_after_lookup(setup):
+    service, manager, _ = setup
+    manager.version = "1"
+
+    def locate(context):
+        root = context.runtime_root
+        root.rename(root.with_name("previous-installation"))
+        root.write_text("replacement file", encoding="utf-8")
+        return (root,)
+
+    service.register_extension(extension("replaced", "1", locate))
+    status = service.artifact_status(PluginRef("claude", "review@team"), "replaced")
+    assert status.reason == "unsafe-artifact-path"
+    assert not status.effective
+    assert status.paths == ()
+
+
 def test_unregistered_policy_cannot_mutate_state(setup):
     service, manager, _ = setup
     manager.version = "1"
