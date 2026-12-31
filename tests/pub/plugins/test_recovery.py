@@ -45,6 +45,10 @@ def test_interrupted_update_is_observed_on_restart_not_replayed(setup, monkeypat
     with pytest.raises(KeyboardInterrupt):
         service.update_plugin(PluginRef("claude", "review@team"))
     assert service.registry.recovery_marker.exists()
+    pending = service.registry.pending_operation()
+    key = pending["operation_id"]
+    assert service.registry.repo.head.commit.summary == f"Journal start {key}"
+    assert not service.registry.has_operation(key)
     root = service.registry.root
     resolver = service._resolver("claude")
     service.close()
@@ -54,6 +58,8 @@ def test_interrupted_update_is_observed_on_restart_not_replayed(setup, monkeypat
         assert recovered.completeness == "indeterminate"
         event = restarted.registry.event(recovered.operation_id)
         assert event.kind == "recovery"
+        assert event.operation_id == key
+        assert sum(item.operation_id == key for item in restarted.history().history) == 1
         assert event.before[0].evidence["revision"]["version"] == "1"
         assert event.after[0].evidence["revision"]["version"] == "2"
         assert not restarted.registry.recovery_marker.exists()

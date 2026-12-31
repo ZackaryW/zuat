@@ -64,8 +64,13 @@ with GitRegistry(sys.argv[1]) as registry, registry.operation():
                 assert not recovered.recovery_marker.exists()
                 created, final = recovered.history()
                 assert created.kind is OperationKind.PROFILE_CREATE
+                assert final.operation_id == key
+                messages = recovered.repo.git.log("--format=%s").splitlines()
+                assert messages[:2] == [
+                    f"Journal result {key} {final.outcome.value}", f"Journal start {key}"
+                ]
+                assert messages.count(f"Journal start {key}") == 1
                 if published:
-                    assert final.operation_id == key
                     assert final.outcome is OperationOutcome.SUCCESS
                     assert recovered.projected_state().selected_profile == "work"
                 else:

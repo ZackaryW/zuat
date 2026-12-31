@@ -45,13 +45,15 @@ def policy(registry, key, value):
 
 def count_decodes(monkeypatch) -> list[int]:
     decoded = [0]
-    original = GitRegistry._event_from_dict.__func__
+    from zuat.gitcore.repository import RegistryLayout
+
+    original = RegistryLayout.decode
 
     def counting(cls, value):
         decoded[0] += 1
         return original(cls, value)
 
-    monkeypatch.setattr(GitRegistry, "_event_from_dict", classmethod(counting))
+    monkeypatch.setattr(RegistryLayout, "decode", counting)
     return decoded
 
 
