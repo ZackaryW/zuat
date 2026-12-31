@@ -680,31 +680,46 @@ class GitRegistry:
         )
         return selected_id
 
+    def pending_operation(self) -> dict | None:
+        with self.operation() as tx:
+            return tx.pending()
+
+    @staticmethod
+    def _requires_native_verification(marker: dict) -> bool:
+        return marker.get("metadata", {}).get("state_kind") in {
+            "plugin-lifecycle", "asset-update"
+        } or any(
+            item.get("kind") == "plugin" or item.get("evidence", {}).get("provider") == "plugin"
+            for item in marker.get("before", [])
+        )
+
     def finish_operation(self, operation_id: str, outcome: OperationOutcome) -> None:
-        """Keep uncertain plugin mutations pending for native rediscovery."""
-        if self.recovery_marker.exists() and outcome is not OperationOutcome.SUCCESS:
-            marker = self._read_json(self.recovery_marker)
-            if marker.get("metadata", {}).get("state_kind") in {"plugin-lifecycle", "asset-update"} or any(
-                item.get("kind") == "plugin" or item.get("evidence", {}).get("provider") == "plugin"
-                for item in marker.get("before", [])
-            ):
+        """Retain uncertain updates for verification in the original context."""
+        with self.operation() as tx:
+            marker = tx.pending()
+            if marker is None:
                 return
-        self.clear_operation(operation_id)
+            if outcome is not OperationOutcome.SUCCESS and self._requires_native_verification(marker):
+                return
+            self.clear_operation(operation_id)
 
     def clear_operation(self, operation_id: str) -> None:
-        if not self.recovery_marker.exists():
-            return
-        marker = self._read_json(self.recovery_marker)
-        if marker.get("operation_id") != operation_id:
-            raise RegistryError("recovery marker belongs to a different operation")
-        self.recovery_marker.unlink()
+        with self.operation() as tx:
+            if tx.pending() is None:
+                return
+            try:
+                tx.resolve(operation_id)
+            except ValueError as error:
+                raise RegistryError("recovery marker belongs to a different operation") from error
 
     def _recover_interrupted_operation(self) -> None:
-        if not self.recovery_marker.exists():
+        marker = self.pending_operation()
+        if marker is None or self._requires_native_verification(marker):
             return
-        marker = self._read_json(self.recovery_marker)
-        if marker.get("metadata", {}).get("state_kind") in {"plugin-lifecycle", "asset-update"} or any(item.get("kind") == "plugin" for item in marker.get("before", [])):
-            # Native plugin evidence can only be refreshed by orchestration.
+        # A crash between publication and resolution has already recorded
+        # the final outcome. Do not append a second, contradictory result.
+        if self.has_operation(marker["operation_id"]):
+            self.clear_operation(marker["operation_id"])
             return
         try:
             interrupted_id = str(marker["operation_id"])
@@ -729,7 +744,7 @@ class GitRegistry:
             diagnostics=("interrupted native operation requires fresh observation",),
             metadata=metadata,
         )
-        self.recovery_marker.unlink()
+        self.clear_operation(interrupted_id)
 
     def history(self) -> tuple[JournalEvent, ...]:
         with self.operation() as tx:
