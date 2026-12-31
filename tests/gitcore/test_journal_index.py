@@ -282,3 +282,27 @@ def test_unchanged_observation_still_deduplicates(tmp_path: Path) -> None:
         assert registry.record_observation(assets, agents=("claude",)) is not None
         assert registry.record_observation(assets, agents=("claude",)) is None
         assert len(registry.history()) == 1
+
+
+def test_checkout_rejects_invalid_id_before_publication(tmp_path):
+    with GitRegistry(tmp_path / "registry") as registry:
+        with pytest.raises(RegistryError, match="identifier"):
+            registry.append_event("install", "success", operation_id="invalid id")
+        assert registry.history() == ()
+
+
+def test_fresh_append_skips_all_prior_documents(tmp_path, monkeypatch):
+    root = tmp_path / "registry"
+    with GitRegistry(root) as registry:
+        build_journal(registry)
+
+    prior = set((root / "operations").glob("*.json"))
+    original = Path.open
+
+    def checked(path, *args, **kwargs):
+        assert path not in prior, f"reread {path.name}"
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", checked)
+    with GitRegistry(root) as registry:
+        assert registry.append_event("install", "success").sequence == len(prior) + 1
