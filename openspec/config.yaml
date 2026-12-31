@@ -1,9 +1,21 @@
 schema: spec-driven
+references: [zgov]
 
 context: |
   Zuat is a Python 3.12 package for tracking and reconciling coding-agent
   assets. Product requirements and behavioral decisions belong in OpenSpec
   capability specs; this context records only stable implementation boundaries.
+
+  Consult zgov's repository-boundaries and opt-in-extensions specs before
+  sharing code. ZuAT owns agent-specific workflows, including native
+  formats, ownership checks, conflicts and recovery. A consuming application
+  selects the operation and supplies its policy and authorizations.
+
+  ZuAT may use ZUUU utilities directly and may explicitly register ZPTF
+  extensions internally for reusable tooling workflows. Keep callers on
+  zuat.pub without requiring them to manage an extension registry. Preserve
+  the base package and optional CLI contracts. Before extracting a new API,
+  identify a concrete independent use and check for an existing match.
 
   Package boundaries under src/zuat:
   - cli/ is the optional Click command surface. CLI handlers call only the
