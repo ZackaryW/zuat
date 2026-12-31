@@ -5,25 +5,27 @@ Zuat observes and reconciles coding-agent assets through `zuat.pub`. Global
 skills and hooks have recoverable content snapshots; plugins are tracked by
 reference, never by copying their sources into the journal.
 
-Use Python 3.12 or later and Git. For development, keep compatible
-`zuat` and `zptf` checkouts side by side. From the ZuAT root run
-`uv sync` for Python or `uv sync --extra cli` for the Click CLI.
-The workspace uses the sibling ZPTF checkout in editable mode.
+## Install
 
-For a separate installation, build both private wheels from matching
-revisions. From the ZuAT root with an active virtual environment and
-an empty wheel directory, run
+Use Python 3.12 or later and Git. In the project that uses ZuAT, run
 
 ```bash
-uv build --wheel ../zptf --out-dir dist
-uv build --wheel --out-dir dist
-uv pip install dist/zptf-*.whl dist/zuat-*.whl
-uv pip check
+uv add git+https://github.com/ZackaryW/zuat.git
 ```
 
-For the CLI, replace the install line with
-`uv pip install dist/zptf-*.whl "$(ls dist/zuat-*.whl)[cli]"`.
-The base install includes GitJournal and ZUUU. It leaves Click optional.
+ZuAT installs ZUUU from PyPI and fetches a pinned ZPTF revision from
+GitHub for GitJournal. You only need a checkout of ZuAT to develop it.
+From the repository root, run `uv sync --locked` for the Python API or
+`uv sync --locked --extra cli` to include the Click CLI.
+
+To install the CLI in another project, use
+
+```bash
+uv add 'zuat[cli] @ git+https://github.com/ZackaryW/zuat.git'
+uv run zuat --help
+```
+
+## Use the Python API
 
 ```python
 from zuat.pub import AssetSelector, PluginRef, Zuat
