@@ -36,10 +36,13 @@ context: |
   - Agent-specific resolvers own native validation, destinations, formats,
     scopes, reconciliation, and verification. Shared helpers provide only
     agent-neutral mechanics and never select behavior by agent identity.
-  - gitcore/ owns the private append-only journal and named-profile persistence
-    through a Zuat-controlled GitPython adapter. Private journal indexes,
-    commits, hashes, refs, branches, and recovery mechanics never cross the
-    public boundary; external source provenance is a separate domain contract.
+  - gitcore/ registers one ZPTF GitJournal checkout privately for the selected
+    registry. Use its public transaction, observation, intent and lookup APIs
+    for exclusion, start and result commits, recovery evidence and indexing.
+    ZuAT supplies the existing document format, named profiles, evidence fold,
+    redaction and native verification. Keep one public result per attempt.
+    Keep private commits, refs, indexes and pending files out of zuat.pub.
+    External source provenance is a separate domain contract.
 
   Dependency policy:
   - The base zuat package and public Python interface must import without Click.

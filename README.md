@@ -45,6 +45,48 @@ project context remain separate. `home` selects the native user home;
 `project_root` selects a project. Source `trust`, `trust_project`, and ownership
 `force` are independent permissions, not substitutes for one another.
 
+## Continue an existing registry
+
+Use the same registry root after upgrading. ZuAT registers GitJournal
+privately and continues the existing history in place.
+
+```python
+from zuat.pub import Zuat
+
+with Zuat(root="./agent-state") as state:
+    events = state.history().history
+    for event in events:
+        print(event.operation_id, event.kind.value, event.outcome.value)
+```
+
+To find an earlier operation, use its original ID. For example,
+`next(event for event in events if event.operation_id == saved_id)`
+returns the corresponding result without inspecting native assets.
+Revert links and profile selection survive the upgrade. A gap in the
+sequence blocks the upgrade. Keep the original files for inspection.
+
+Before dispatching a native change, GitJournal commits its start ID to
+the private registry. The result commit uses the same ID. Only the result
+appears in `state.history()`. An interrupted operation can have a start
+without a result. The start records an attempt, so always verify the
+native state before deciding how to recover.
+
+For an existing registry named `pending` with an interrupted asset
+update, check its recovery ID without repeating the update.
+
+```python
+from zuat.pub import Zuat
+
+with Zuat(root="./pending") as state:
+    result = state.status()
+    if result.data.get("recovery_required"):
+        print(result.data["pending_operation_id"])
+```
+
+Use `restore_all` with the original project and selector to restore an
+interrupted asset update. For plugins, `recover_plugins()` rediscovers
+the installed state. Unverified evidence stays private until resolved.
+
 ## Journal storage and compatibility
 
 Each operation is one document under `operations/` in the private registry.
@@ -53,18 +95,17 @@ evidence, the prior evidence of changed or removed assets, and the identifiers
 removed by a complete observation. Earlier full-snapshot `observe` events stay
 readable and fold into the same latest observation.
 
-Only one writer can hold the registry lock at a time. A competing process
-gets a busy error immediately. Nested work on the same handle shares the lock.
-Zuat replaces individual journal documents and the selected profile file
-atomically. On POSIX, newly written files are accessible only to the owner.
-Existing files keep their permissions until rewritten.
+The live registry lock prevents competing writers from dispatching work
+at the same time. A competing process gets a busy error immediately.
+Nested work on the same handle shares the lock. GitJournal publishes
+operation documents atomically. ZuAT replaces the selected profile
+atomically. On POSIX, both use owner-only permissions for new files.
 
-Zuat keeps a derived journal index at `.git/zuat/journal-index.json` inside the
-registry. It answers the next sequence, operation lookup, the latest observation
-and its identity, and artifact policies without decoding operation documents.
-Every read checks it against the operation document names. A stale index folds
-only the newer documents, and a missing, corrupt, or mismatched one is rebuilt
-from the journal. Deleting the index is always safe.
+GitJournal maintains a disposable index at `.git/zuat/journal-index.json`.
+A current index and the ordered filenames answer sequence, ID membership,
+latest observation and policy queries without decoding prior operations.
+Looking up one result reads only that document. An outdated index catches
+up from the new entries. A missing or damaged index rebuilds from history.
 
 After a registry records its first `observe-delta`, earlier Zuat versions reject
 it with a registry error rather than misreading it. Upgrade every tool that
