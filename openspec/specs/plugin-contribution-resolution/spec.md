@@ -77,7 +77,7 @@ Registration SHALL NOT invoke artifact location or lifecycle callbacks, install 
 
 ### Requirement: Safe runtime artifact resolution
 
-Artifact resolution SHALL use a verified installed plugin root from the agent's current native evidence. Returned paths SHALL resolve within that root, including after resolving symbolic links and traversal segments. Missing roots, escaping paths, unavailable plugins, and stale exact-revision references SHALL return explicit unresolved or rejected results. Available catalog entries alone SHALL NOT be treated as installed artifact providers.
+Artifact resolution SHALL use a verified installed plugin root from the agent's current native evidence. Each returned path SHALL resolve within that root directory, including after resolving symbolic links and traversal segments. Missing roots, escaping paths, unavailable plugins, and stale exact-revision references SHALL return explicit unresolved or rejected results. Available catalog entries alone SHALL NOT be treated as installed artifact providers.
 
 #### Scenario: Escaping extension result
 
@@ -93,6 +93,11 @@ Artifact resolution SHALL use a verified installed plugin root from the agent's 
 
 - **WHEN** a contribution reference targets version A but the installation now contains version B
 - **THEN** exact resolution reports the stale reference rather than returning B's contents as A
+
+#### Scenario: Plugin root replaced during lookup
+
+- **WHEN** an artifact locator returns the root itself after a regular file replaces the installed directory
+- **THEN** Zuat reports `unsafe-artifact-path` and returns no effective paths
 
 ### Requirement: Artifact policy and effective status
 
