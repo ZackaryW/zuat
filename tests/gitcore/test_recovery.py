@@ -72,3 +72,30 @@ with GitRegistry(sys.argv[1]) as registry, registry.operation():
                     assert final.metadata["interrupted_operation_id"] == key
                     assert final.outcome is OperationOutcome.INDETERMINATE
                     assert recovered.projected_state().selected_profile == "default"
+
+
+def test_pending_intent_cannot_race_or_reuse_an_event(tmp_path):
+    import pytest
+    from zuat.gitcore import RegistryError, RegistryLockedError
+
+    root = tmp_path / "registry"
+    with GitRegistry(root) as registry, GitRegistry(root) as other:
+        event = registry.create_profile("work")
+        with registry.operation(), pytest.raises(RegistryLockedError):
+            other.begin_operation("update", profile="default")
+        with pytest.raises(RegistryError, match="identifier"):
+            registry.begin_operation("update", profile="default", operation_id=event.operation_id)
+        assert not registry.recovery_marker.exists()
+
+        key = registry.begin_operation(
+            "update", profile="default", metadata={"state_kind": "asset-update"}
+        )
+        marker = registry.recovery_marker.read_bytes()
+        with pytest.raises(RegistryError):
+            other.clear_operation(event.operation_id)
+        assert registry.recovery_marker.read_bytes() == marker
+        with pytest.raises(RegistryError):
+            other.begin_operation("install", profile="default")
+        assert registry.recovery_marker.read_bytes() == marker
+        other.clear_operation(key)
+        assert not registry.recovery_marker.exists()
