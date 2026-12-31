@@ -7,6 +7,8 @@ reference, never by copying their sources into the journal.
 
 Install `zuat` for Python, or `zuat[cli]` for the optional Click interface.
 Python 3.12+ and Git are required. There is no agent-router dependency.
+Both installations include ZUUU for plugin path checks, registry locking
+and private document writes.
 
 ```python
 from zuat.pub import AssetSelector, PluginRef, Zuat
@@ -36,6 +38,12 @@ evidence, the prior evidence of changed or removed assets, and the identifiers
 removed by a complete observation. Earlier full-snapshot `observe` events stay
 readable and fold into the same latest observation.
 
+Only one writer can hold the registry lock at a time. A competing process
+gets a busy error immediately. Nested work on the same handle shares the lock.
+Zuat replaces individual journal documents and the selected profile file
+atomically. On POSIX, newly written files are accessible only to the owner.
+Existing files keep their permissions until rewritten.
+
 Zuat keeps a derived journal index at `.git/zuat/journal-index.json` inside the
 registry. It answers the next sequence, operation lookup, the latest observation
 and its identity, and artifact policies without decoding operation documents.
@@ -50,8 +58,10 @@ shares a registry (for example Powerspec's pinned Zuat) together.
 Python hosts can subclass `ZuatExtension`, call `register_extension(instance)`, and
 call `artifact_status`, `resolve_artifacts`, `set_artifact_policy`, or
 `clear_artifact_policy`. Locators receive immutable, transient installed context.
-Returned paths must remain inside its verified root. Policy controls Zuat
-resolution only; it cannot enable a natively disabled plugin.
+Returned paths must resolve within the verified plugin directory. If a file
+replaces that directory during lookup, `artifact_status` reports
+`unsafe-artifact-path` and returns no paths. Policy controls Zuat resolution
+only and cannot enable a natively disabled plugin.
 
 Native plugin capabilities differ. Kimi and Antigravity currently support discovery,
 not lifecycle mutation; Antigravity plugins are read from `~/.gemini/config/plugins`
