@@ -48,6 +48,13 @@ def test_missing_ownership_does_not_hide_asset_and_authority_tracks_profile(
         conflicting = service.status(ZuatRequest(agents=("codex",)))
         assert conflicting.assets[0].ref == observed.ref
         assert conflicting.assets[0].authority is Authority.CONFLICTING
+        assert service.status(ZuatRequest(agents=("codex",))).operation_id is None
+        assert (desired / "SKILL.md").read_text(encoding="utf-8") == SKILL
+        native.write_text(SKILL + "Another edit.\n", encoding="utf-8")
+        assert [event.operation_id for event in service.history().history] == [
+            first.operation_id, authoritative.operation_id, conflicting.operation_id
+        ]
+        assert service.status(ZuatRequest(agents=("codex",))).operation_id is not None
     finally:
         registry.close()
 

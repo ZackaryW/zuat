@@ -66,6 +66,15 @@ def test_observation_separates_project_payloads_and_retains_other_context(tmp_pa
             item.ref.id
             for item in reopened.status(ZuatRequest(agents=("claude",))).assets
         } == {item.ref.id for item in observed_a}
+        (a / ".claude/skills/reviewer").rename(tmp_path / "removed")
+        removed = reopened.status(ZuatRequest(agents=("claude",)))
+        assert removed.completeness == "complete"
+        retained = {item.ref.id for item in reopened.registry.latest_observation()}
+        assert project_b <= retained
+        assert project_a - retained == {
+            item.ref.id for item in observed_a
+            if item.ref.scope == "project" and item.ref.kind == "skill"
+        }
 
 
 @pytest.mark.parametrize("kind", ["skill", "hook"])

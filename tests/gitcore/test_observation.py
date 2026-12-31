@@ -54,3 +54,24 @@ def test_partial_observation_does_not_turn_unseen_assets_into_deletions(
         assert partial.after == ()
         assert registry.latest_observation() == (complete,)
         assert registry.projected_state().profile("default").assets == ()
+
+
+def test_direct_observation_cannot_race_a_second_writer(tmp_path, monkeypatch):
+    import pytest
+    from zuat.gitcore import RegistryLockedError
+
+    root = tmp_path / "registry"
+    with GitRegistry(root) as registry, GitRegistry(root) as other:
+        first = observed(registry, "sha256:one")
+        original = registry._record_catalog_paths
+
+        def competing_update(items):
+            with pytest.raises(RegistryLockedError):
+                other.record_observation(items)
+            original(items)
+
+        monkeypatch.setattr(registry, "_record_catalog_paths", competing_update)
+        event = registry.record_observation([first])
+        assert event.sequence == 1
+        assert other.record_observation([first]) is None
+        assert registry.history() == (event,)
