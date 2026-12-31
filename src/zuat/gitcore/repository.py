@@ -13,6 +13,7 @@ from pathlib import Path
 
 from git import Actor, Git, Repo
 from git.exc import BadName, GitCommandError, GitCommandNotFound, InvalidGitRepositoryError
+from zuuu.u2 import atomic_write
 
 from zuat.gitcore.errors import (
     GitUnavailableError,
@@ -1055,21 +1056,15 @@ class GitRegistry:
             raise RegistryError(f"invalid registry document: {path}")
         return value
 
-    @staticmethod
-    def _atomic_json(path: Path, value: object) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        temporary.write_text(
-            json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        os.replace(temporary, path)
+    @classmethod
+    def _atomic_json(cls, path: Path, value: object) -> None:
+        cls._atomic_text(path, json.dumps(value, indent=2, sort_keys=True) + "\n")
 
     @staticmethod
     def _atomic_text(path: Path, value: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        temporary.write_text(value, encoding="utf-8")
-        os.replace(temporary, path)
+        # Preserve the native newlines previously emitted by Path.write_text.
+        atomic_write(path, value.replace("\n", os.linesep))
 
     @staticmethod
     def _validate_profile(name: str) -> None:
