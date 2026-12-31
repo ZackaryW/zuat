@@ -14,7 +14,7 @@ from pathlib import Path
 from git import Git, Repo
 from git.exc import GitCommandNotFound
 from zptf import Registry
-from zptf.git_journal import CheckoutAdapter, GitJournal, JournalEntry
+from zptf.git_journal import CheckoutAdapter, Evidence, GitJournal, JournalEntry
 from zuuu.u2 import atomic_write
 
 from zuat.gitcore.errors import (
@@ -72,7 +72,19 @@ class RegistryLayout(CheckoutAdapter):
     def new_id(self) -> str:
         return new_operation_id()
 
+    scan: Evidence | None = None
+
+    def observation(self) -> Evidence:
+        """Supply only the current normalized scan. Never examine native files."""
+        if self.scan is None:
+            raise RegistryError("observation requires normalized evidence")
+        return self.scan
+
     def encode(self, entry: JournalEntry) -> dict:
+        if entry.kind == "observation":
+            fields = entry.metadata["evidence"]["assets"]["delta"]
+            return dict(fields, operation_id=entry.id, sequence=entry.sequence,
+                        kind=OperationKind.OBSERVE_DELTA.value, outcome=entry.outcome)
         return dict(entry.metadata, operation_id=entry.id, sequence=entry.sequence,
                     kind=entry.name, outcome=entry.outcome)
 
@@ -80,6 +92,16 @@ class RegistryLayout(CheckoutAdapter):
         data = dict(document)
         key, sequence = data.pop("operation_id"), data.pop("sequence")
         kind, outcome = data.pop("kind"), data.pop("outcome")
+        if kind == OperationKind.OBSERVE_DELTA and "observation_identity" in data["metadata"]:
+            identity = data["metadata"]["observation_identity"]
+            coverage = dict(scope="registry", completeness=data["completeness"], delta=data)
+            if data["completeness"] != "complete":
+                coverage["seen"] = ["identity"]
+            return JournalEntry(
+                key, sequence, "observation", "check", outcome,
+                {"evidence": {"assets": coverage}}, (),
+                {"assets": {"registry": {"identity": identity}}},
+            )
         return JournalEntry(key, sequence, "event", kind, outcome, data, (), {})
 
     def event(self, entry: JournalEntry) -> JournalEvent:
@@ -101,6 +123,7 @@ class GitRegistry:
         extensions = Registry(namespace="zuat")
         extensions.set(GitJournal.checkout(self.root, adapter=self._layout))
         self._journal = extensions.get(GitJournal)
+        self._journal.observe("assets", self._layout.observation)
         try:
             with self.operation():
                 self._ensure_layout()
@@ -520,21 +543,8 @@ class GitRegistry:
         metadata: dict[str, object] | None = None,
         operation_id: str | None = None,
     ) -> JournalEvent:
-        from zuat.gitcore.plugin_safety import plugin_event, clean_metadata
-        if plugin_event(before, after, metadata or {}):
-            metadata = clean_metadata(metadata or {})
-            if diagnostics:
-                diagnostics = ("plugin operation failed; native details omitted",)
-        fields = {
-            "profile": profile,
-            "forced": forced,
-            "before": [item.to_dict() for item in before],
-            "after": [item.to_dict() for item in after],
-            "reverts": reverts,
-            "completeness": completeness,
-            "diagnostics": list(diagnostics),
-            "metadata": dict(metadata or {}),
-        }
+        fields = self._event_fields(profile, forced, before, after, reverts,
+                                    completeness, diagnostics, metadata)
         with self.operation() as tx:
             try:
                 entry = tx.append(
@@ -546,6 +556,25 @@ class GitRegistry:
             except ValueError as error:
                 raise RegistryError("invalid or duplicate operation identifier or event") from error
             return self._layout.event(entry)
+
+    @staticmethod
+    def _event_fields(profile, forced, before, after, reverts, completeness, diagnostics, metadata):
+        from zuat.gitcore.plugin_safety import plugin_event, clean_metadata
+
+        if plugin_event(before, after, metadata or {}):
+            metadata = clean_metadata(metadata or {})
+            if diagnostics:
+                diagnostics = ("plugin operation failed; native details omitted",)
+        return {
+            "profile": profile,
+            "forced": forced,
+            "before": [item.to_dict() for item in before],
+            "after": [item.to_dict() for item in after],
+            "reverts": reverts,
+            "completeness": completeness,
+            "diagnostics": list(diagnostics),
+            "metadata": dict(metadata or {}),
+        }
 
     def record_observation(
         self,
@@ -577,10 +606,22 @@ class GitRegistry:
                 "utf-8"
             )
         ).hexdigest()
-        state = self._state()
-        if state.get("observation_identity") == identity:
-            return None
+        with self.operation() as tx:
+            fields = self._observation_delta(
+                tx.state(), ordered, selected_agents, completeness, diagnostics, context, identity
+            )
+            self._layout.scan = Evidence(
+                {"identity": identity}, scope="registry", completeness=completeness, delta=fields
+            )
+            try:
+                entry = tx.check()
+            finally:
+                self._layout.scan = None
+            return self._layout.event(entry) if entry is not None else None
 
+    def _observation_delta(
+        self, state, ordered, selected_agents, completeness, diagnostics, context, identity
+    ):
         # Diffing against the legacy full-snapshot rule makes folding this
         # delta equivalent to folding the full observation by construction.
         prior = evidence_map(state)
@@ -593,15 +634,8 @@ class GitRegistry:
             if asset_id not in prior or prior[asset_id].to_dict() != item.to_dict()
         )
         self._record_catalog_paths(ordered)
-        outcome = {
-            "complete": OperationOutcome.SUCCESS,
-            "partial": OperationOutcome.PARTIAL,
-            "indeterminate": OperationOutcome.INDETERMINATE,
-        }[completeness]
-        return self.append_event(
-            OperationKind.OBSERVE_DELTA,
-            outcome,
-            profile=self._selected_profile(),
+        return self._event_fields(
+            profile=self._selected_profile(), forced=False, reverts=None,
             before=tuple(prior[key] for key in sorted({*changed, *removed} & set(prior))),
             after=tuple(current[key] for key in changed),
             completeness=completeness,
