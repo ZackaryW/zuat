@@ -36,9 +36,9 @@ class AssetOperations:
         publication completed. Leave recovery explicit until those agree.
         """
         registry = self.service.registry
-        if not registry.recovery_marker.exists():
+        pending = registry.pending_operation()
+        if pending is None:
             return None
-        pending = registry._read_json(registry.recovery_marker)
         if pending.get("metadata", {}).get("state_kind") != "asset-update":
             return None
         return OperationResult(
@@ -428,8 +428,8 @@ class AssetOperations:
         may leave intent without an event, so retain the same opaque operation ID.
         """
         registry = self.service.registry
-        if registry.recovery_marker.exists():
-            pending = registry._read_json(registry.recovery_marker)
+        pending = registry.pending_operation()
+        if pending is not None:
             if (
                 pending["operation_id"] == operation_id
                 and pending.get("metadata", {}).get("state_kind") == "asset-update"
@@ -463,8 +463,8 @@ class AssetOperations:
         and hold the registry lock. Clearing earlier would lose rejected recovery.
         """
         registry = self.service.registry
-        if registry.recovery_marker.exists():
-            pending = registry._read_json(registry.recovery_marker)
+        pending = registry.pending_operation()
+        if pending is not None:
             if (
                 pending["operation_id"] == operation_id
                 and pending.get("metadata", {}).get("state_kind") == "asset-update"

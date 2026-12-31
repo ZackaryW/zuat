@@ -57,6 +57,7 @@ class RegistryLayout(CheckoutAdapter):
 
     control = "zuat"
     branch = "zuat-journal"
+    author = "Zuat <zuat@local.invalid>"
     projections = ("profiles", "selected-profile", "catalog.json", *AGENTS)
 
     def __init__(self, root: Path):
@@ -665,20 +666,18 @@ class GitRegistry:
         from zuat.gitcore.plugin_safety import plugin_event, clean_metadata
         if plugin_event(before, (), metadata or {}):
             metadata = clean_metadata(metadata or {})
-        if self.recovery_marker.exists():
-            raise RegistryError("another native operation requires recovery")
-        selected_id = operation_id or new_operation_id()
-        self._atomic_json(
-            self.recovery_marker,
-            {
-                "operation_id": selected_id,
-                "kind": OperationKind(kind).value,
-                "profile": profile,
-                "before": [item.to_dict() for item in before],
-                "metadata": dict(metadata or {}),
-            },
-        )
-        return selected_id
+        with self.operation() as tx:
+            try:
+                return tx.begin(
+                    OperationKind(kind).value,
+                    metadata=metadata,
+                    operation_id=operation_id,
+                    intent={"profile": profile, "before": [item.to_dict() for item in before]},
+                )
+            except RuntimeError as error:
+                raise RegistryError("another native operation requires recovery") from error
+            except ValueError as error:
+                raise RegistryError("invalid operation identifier or recovery intent") from error
 
     def pending_operation(self) -> dict | None:
         with self.operation() as tx:
@@ -741,6 +740,7 @@ class GitRegistry:
             OperationOutcome.INDETERMINATE,
             profile=(str(marker["profile"]) if marker.get("profile") else None),
             before=before,
+            operation_id=interrupted_id,
             diagnostics=("interrupted native operation requires fresh observation",),
             metadata=metadata,
         )
@@ -764,11 +764,7 @@ class GitRegistry:
 
     def has_operation(self, operation_id: str) -> bool:
         with self.operation() as tx:
-            try:
-                tx.get(operation_id)
-            except KeyError:
-                return False
-            return True
+            return tx.has(operation_id)
 
     def latest_policy(self, key: str) -> str | None:
         return self._state().get("policies", {}).get(key)

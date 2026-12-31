@@ -27,9 +27,9 @@ def observe(native, ref):
 
 def recover(service):
     """Existing recovery is observation-only; never bypass an unresolved marker."""
-    if service.registry.recovery_marker.exists():
+    if service.registry.pending_operation() is not None:
         service.recover_plugins()
-    if service.registry.recovery_marker.exists():
+    if service.registry.pending_operation() is not None:
         raise ValueError("native-operation-unresolved")
 
 

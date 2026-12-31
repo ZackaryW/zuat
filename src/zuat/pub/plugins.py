@@ -314,9 +314,9 @@ class PluginOperations:
         service = self.service
         registry = service.registry
         with registry.operation():
-            if not registry.recovery_marker.exists():
+            pending = registry.pending_operation()
+            if pending is None:
                 return OperationResult("plugin-recovery", OperationStatus.SUCCESS)
-            pending = registry._read_json(registry.recovery_marker)
             before = tuple(
                 registry._evidence_from_dict(item) for item in pending.get("before", [])
             )
@@ -366,6 +366,9 @@ class PluginOperations:
                     )
                 )
             )
+            # An interrupted command without a result keeps its original ID.
+            # Later rediscovery attempts link back to an existing outcome.
+            key = pending["operation_id"]
             event = registry.append_event(
                 OperationKind.RECOVERY,
                 OperationOutcome.INDETERMINATE,
@@ -373,6 +376,7 @@ class PluginOperations:
                 before=before,
                 after=after,
                 completeness="indeterminate",
+                operation_id=None if registry.has_operation(key) else key,
                 metadata={
                     "state_kind": "plugin-lifecycle",
                     "interrupted_operation_id": pending["operation_id"],
