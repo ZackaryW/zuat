@@ -138,3 +138,31 @@ def test_conflicting_switch_rejects_then_accepts_one_forced_attempt(
         assert registry.history()[-1].forced is True
     finally:
         registry.close()
+
+
+def test_each_switch_retains_one_result_when_reopened(tmp_path):
+    service, registry, resolver = service_with_profile(tmp_path)
+    with registry:
+        request = ZuatRequest(profile="work", agents=("codex",))
+        resolver.require_replace = True
+        rejected = service.switch_profile(request)
+        resolver.require_replace = False
+        resolver.materialization_state = "indeterminate"
+        uncertain = service.switch_profile(request)
+        assert registry.projected_state().selected_profile == "default"
+        resolver.materialization_state = "converged"
+        accepted = service.switch_profile(
+            ZuatRequest(profile="work", agents=("codex",), force=True)
+        )
+
+    with Zuat(root=tmp_path / "registry", home=tmp_path / "home") as reopened:
+        result = reopened.history()
+        assert result.profile == "work"
+        assert [
+            (e.operation_id, e.outcome, e.forced)
+            for e in result.history if e.kind == OperationKind.PROFILE_SWITCH
+        ] == [
+            (rejected.operation_id, OperationOutcome.REJECTED, False),
+            (uncertain.operation_id, OperationOutcome.INDETERMINATE, False),
+            (accepted.operation_id, OperationOutcome.SUCCESS, True),
+        ]
