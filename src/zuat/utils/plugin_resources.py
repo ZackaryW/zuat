@@ -4,7 +4,7 @@ import json
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from zuat.utils.runtime_paths import contained_path
+from zuuu.f3 import resolve_within
 
 
 def declared_paths(root: Path, patterns) -> tuple[Path, ...]:
@@ -26,7 +26,7 @@ def declared_paths(root: Path, patterns) -> tuple[Path, ...]:
                 part.startswith(".") for part in candidate.relative_to(root).parts
             ):
                 continue
-            selected.append(contained_path(root, candidate))
+            selected.append(resolve_within(root, candidate))
     return tuple(dict.fromkeys(selected))
 
 
@@ -44,7 +44,7 @@ def json_document(root: Path, relative: str) -> dict:
     path = root / relative
     if not path.exists():
         return {}
-    document = json.loads(contained_path(root, path).read_text(encoding="utf-8"))
+    document = json.loads(resolve_within(root, path).read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         raise ValueError("invalid plugin resource manifest")
     return document
@@ -58,12 +58,12 @@ def skill_resources(root: Path, directories) -> tuple[tuple[str, str], ...]:
         path = root / relative
         if not path.exists():
             continue
-        selected = contained_path(root, path)
+        selected = resolve_within(root, path)
         candidates = (
             (selected,) if selected.is_file() else sorted(selected.rglob("SKILL.md"))
         )
         for candidate in candidates:
-            safe = contained_path(root, candidate)
+            safe = resolve_within(root, candidate)
             identifier = (
                 safe.parent.relative_to(root).as_posix()
                 if safe.name == "SKILL.md"
@@ -83,10 +83,10 @@ def markdown_resources(root: Path, directories) -> tuple[str, ...]:
         path = root / relative
         if not path.exists():
             continue
-        selected = contained_path(root, path)
+        selected = resolve_within(root, path)
         files = (selected,) if selected.is_file() else sorted(selected.rglob("*.md"))
         found.extend(
-            contained_path(root, file).relative_to(root).as_posix()
+            resolve_within(root, file).relative_to(root).as_posix()
             for file in files
             if file.suffix == ".md"
         )

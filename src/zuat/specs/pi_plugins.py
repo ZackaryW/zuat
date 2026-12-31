@@ -7,6 +7,8 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
+from zuuu.f3 import resolve_within
+
 from zuat.specs.interface import PluginCapabilities
 from zuat.specs.native import (
     Agent,
@@ -156,7 +158,6 @@ class PiPluginAdapter(CommandPluginAdapter):
             declared_paths,
             excluded_resource,
         )
-        from zuat.utils.runtime_paths import contained_path
 
         if record.runtime_root is None:
             return ()
@@ -177,20 +178,20 @@ class PiPluginAdapter(CommandPluginAdapter):
         for directory in skill_roots:
             if directory.is_dir():
                 found.extend(
-                    ("skill", contained_path(root, path).relative_to(root).as_posix())
+                    ("skill", resolve_within(root, path).relative_to(root).as_posix())
                     for path in sorted(directory.glob("*.md"))
                     if path.name != "SKILL.md"
                 )
         for path in declared_paths(root, hook_patterns):
             if path.exists():
-                selected = contained_path(root, path)
+                selected = resolve_within(root, path)
                 candidates = (selected,) if selected.is_file() else selected.iterdir()
                 for candidate in candidates:
                     if candidate.suffix in {".js", ".ts"}:
                         found.append(
                             (
                                 "hook",
-                                contained_path(root, candidate)
+                                resolve_within(root, candidate)
                                 .relative_to(root)
                                 .as_posix(),
                             )

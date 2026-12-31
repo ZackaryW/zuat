@@ -224,6 +224,7 @@ source = { editable = "." }
 dependencies = [
     { name = "gitpython" },
     { name = "pyyaml" },
+    { name = "zuuu" },
 ]
 
 [package.optional-dependencies]
@@ -242,6 +243,7 @@ requires-dist = [
     { name = "click", marker = "extra == 'cli'", specifier = ">=8.1.8" },
     { name = "gitpython", specifier = ">=3.1.45" },
     { name = "pyyaml", specifier = ">=6.0.2" },
+    { name = "zuuu", specifier = ">=26.12.1" },
 ]
 provides-extras = ["cli"]
 
@@ -249,4 +251,13 @@ provides-extras = ["cli"]
 dev = [
     { name = "behave", specifier = ">=1.3.3" },
     { name = "pytest", specifier = ">=9.0.0" },
+]
+
+[[package]]
+name = "zuuu"
+version = "26.12.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cf/b9/320d06984cbb18668ee960a10accc420bd42170444ec7a66fd87d22fad60/zuuu-26.12.1.tar.gz", hash = "sha256:f16089e9ef65f39b0b7d408860a367924392c50dccce30e991397c55c089bb7d", size = 23592, upload-time = "2026-12-31T05:04:53.966Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/86/5d/ed92355510d274b6053e3bb59a3584db7512dd50e24663e6cc359c1e6e87/zuuu-26.12.1-py3-none-any.whl", hash = "sha256:147e8ae96933ca12963da34082cfc3ec49c4e5edfc3956f06d4d913b297ea084", size = 33205, upload-time = "2026-12-31T05:04:53.184Z" },
 ]

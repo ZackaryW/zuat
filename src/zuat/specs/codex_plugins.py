@@ -6,6 +6,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+from zuuu.f3 import resolve_within
+
 from zuat.specs.interface import PluginCapabilities
 from zuat.specs.native import (
     Agent,
@@ -15,7 +17,6 @@ from zuat.specs.native import (
     Scope,
 )
 from zuat.utils.plugin_lifecycle import CommandPluginAdapter, activation
-from zuat.utils.runtime_paths import contained_path
 from zuat.utils.plugin_state import metadata_identifier, is_direct_source
 
 
@@ -94,7 +95,7 @@ class CodexPluginAdapter(CommandPluginAdapter):
         selected = cache / marketplace / name / version
         if not selected.is_dir() or selected.is_symlink():
             return None
-        return contained_path(cache, selected)
+        return resolve_within(cache, selected)
 
     def discovery_args(self) -> tuple[str, ...]:
         return ("codex", "plugin", "list", "--json")

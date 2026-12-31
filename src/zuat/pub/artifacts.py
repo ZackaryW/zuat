@@ -4,6 +4,8 @@ import hashlib
 import json
 from dataclasses import replace
 
+from zuuu.f3 import resolve_within
+
 from zuat.gitcore import OperationKind, OperationOutcome
 from zuat.pub.artifact_models import (
     ArtifactStatus,
@@ -14,7 +16,7 @@ from zuat.pub.results import failed
 from zuat.pub.extensions import ZuatExtension, _register, _registrations
 from zuat.specs.interface import ResolutionError
 from zuat.utils.contexts import project_context
-from zuat.utils.runtime_paths import contained_path
+
 
 class ArtifactOperations:
     """Resolve runtime artifacts while journaling only host selection policy.
@@ -102,7 +104,7 @@ class ArtifactOperations:
         )
         try:
             paths = tuple(
-                contained_path(context.runtime_root, path)
+                resolve_within(context.runtime_root, path)
                 for path in self.extensions[identifier].locate(context)
             )
         except (OSError, ValueError, TypeError):
