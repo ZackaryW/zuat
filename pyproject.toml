@@ -11,7 +11,7 @@ dependencies = [
     "gitpython>=3.1.45",
     "pyyaml>=6.0.2",
     "zuuu>=26.12.1",
-    "zptf[git] @ git+https://github.com/ZackaryW/zptf.git@9ca36dbe00b9b9a74f0003ca9d289844044f732e",
+    "zptf[git] @ git+https://github.com/ZackaryW/zptf.git@5f1ce84931d95d0b8b31a65d7a922e258174ae6f",
 ]
 
 [project.optional-dependencies]
